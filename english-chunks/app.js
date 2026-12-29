@@ -19,6 +19,15 @@ const esc=s=>String(s??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replac
 const fmt=n=>n.toLocaleString('en-US');
 const KEY='english.chunks.study.v2';
 const paths={
+ home:'M3 10 12 2.7 21 10v10a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1Z',
+ review:'M3.4 10a8.8 8.8 0 1 1 1 6M3.4 4.5V10H9M12 7v5l3 2',
+ library:'M3 4h4v16H3zm7 0h3v16h-3zm6 1 3-1 3 15-3 1z',
+ pause:'M8 5v14M16 5v14',
+ swap:'M3 7h17m-5-4 5 4-5 4M21 17H4m5-4-5 4 5 4',
+ filter:'M3 5h18M6 12h12M10 19h4',
+ stack:'m2 8 10-5 10 5-10 5zM2 12l10 5 10-5M2 16l10 5 10-5',
+ idea:'M9 17c0-3-3-4-3-8a6 6 0 1 1 12 0c0 4-3 5-3 8zm1 4h4',
+
  book:'M3 4.5Q8 3 12 6Q16 3 21 4.5V20Q16 18.5 12 21Q8 18.5 3 20ZM12 6V21',
  sound:'M3 9h4l5-5v16l-5-5H3ZM16 8q4 4 0 8M19 5q7 7 0 14',
  star:'M6 3.5h12a1 1 0 0 1 1 1v17L12 17l-7 4.5v-17a1 1 0 0 1 1-1Z',
@@ -43,7 +52,7 @@ const disabled=v=>v?'disabled':'';
 const pressed=v=>`aria-pressed="${Boolean(v)}"`;
 const prefs=(key,values,labels,cur,title)=>`<div class="seg" role="group" aria-label="${title}">${values.map((v,i)=>btn(key,labels[i],'',`data-val="${v}" ${pressed(cur===v)}`)).join('')}</div>`;
 const mode=()=>prefs('mode',['text','audio'],['文字',icon('ear',17)+'听音'],db.mode,'辨认方式');
-let toastTimer,playing,lastDue,view='home',index=0,summary,imported,afterConfirm,previousFocus;
+let toastTimer,playing,lastDue,view='home',summary,imported,afterConfirm,previousFocus,playlist,preferred='',draft,libDraft;
 const lib={level:-1,scene:'',term:'',pg:0,filter:'all'};
 const perPage=10;
 function say(text){
@@ -96,6 +105,7 @@ function check(d){
  return d
 }
 let db=load();
+if(typeof db.topic==='string'&&rows.some(r=>r.a===tracks[db.level]&&r.g===db.topic&&!db.cards[r.id]))preferred=db.topic;
 const pending=()=>S.dueList(db.cards);
 const date=(t,year=false)=>new Date(t).toLocaleDateString('zh-CN',{...(year?{year:'numeric'}:{}),month:'long',day:'numeric'});
 const time=t=>new Date(t).toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
@@ -114,7 +124,10 @@ function starred(r){
  return ib('star','star',b?'取消收藏':'收藏语块','star',`data-id="${r.id}" ${pressed(b)}`)
 }
 const speech=(r,kind='normal',label='')=>btn('speak',(kind==='slow'?'':icon('sound',20))+label,'speak '+(label?'named':'icon'),`data-id="${r.id}" data-kind="${kind}" aria-label="${kind==='sentence'?'朗读例句':kind==='slow'?'慢速播放':'朗读语块'}"`);
-function stop(){V.stop();playing?.classList.remove('playing');playing=null}
+function stop(){
+ V.stop();playing?.classList.remove('playing');playing=null;
+ if(playlist){playlist=null;document.querySelectorAll('.clip.now').forEach(el=>el.classList.remove('now'));if($('listenAll'))$('listenAll').innerHTML=icon('play',16)+'听整组'}
+}
 function speak(b,text,slow,heard){
  stop(); playing=b;
  V.play(text,{slow,onStart(){b.classList.add('playing');heard?.()},onEnd(){b.classList.remove('playing');playing=null},onError(){
@@ -129,9 +142,18 @@ function example(r,masked=false){
 const brand=`<svg class="brandmark" aria-hidden="true" width="38" height="38" viewBox="0 0 40 40"><path fill="#116556" stroke="none" d="M2 8q8-1 16 5v23Q11 30 2 30Zm36 0q-8-1-16 5v23q7-6 16-6Z"/><path d="M11 3q8 2 9 8 3-6 9-8" stroke="#bf8243" stroke-width="3.3" /></svg>`;
 function header(){
  const n=pending().length;lastDue=n;
- $('top').innerHTML=`<div class="wrap topline">${btn('home',brand+'<b>英语语块</b>','brand')}<nav aria-label="主导航">${[['home','学习'],['review','复习'],['library','语块库']].map(([k,t])=>btn(k,t+(k==='review'&&n?`<span class="count">${n}</span>`:''),'',view===k?'aria-current="page"':'')).join('')}</nav>${ib('settings','settings','学习设置与进度备份')}</div>`
+ const nav=[['home','学习'],['review','复习'],['library','语块库']];
+ $('top').innerHTML=`<div class="wrap topline">${btn('home',brand+'<b>英语语块</b>','brand')}
+ <nav aria-label="主导航">${nav.map(([k,t])=>btn(k,icon(k,22)+`<span>${t}</span>`+(k==='review'&&n?`<b class="badge">${n}</b>`:''),'',view===k?'aria-current="page"':'')).join('')}</nav>
+ <div class="group">${view==='home'&&!db.run?btn('plan',tracks[db.level]+icon('down',15),'level','aria-label="更改难度和每组条数"'):''}${ib('settings','settings','学习设置与进度备份')}</div></div>`
 }
-function goto(v){
+function goto(v,fromBack=false){
+ if(!fromBack&&view!==v){
+  if(v==='home'&&history.state?.coursePage&&!$('modal').open){
+   history.back();return
+  }
+  if(v!=='home'&&view==='home'&&!history.state?.coursePage)history.pushState({coursePage:true},'');
+ }
  clearTimeout(toastTimer);$('toast').classList.remove('show');
  stop();view=v;draw();window.scrollTo(0,0);
  $('screen').setAttribute('tabindex','-1');
@@ -142,9 +164,20 @@ function draw(){
  stop();const focus=view==='session'||view==='summary';
  $('top').hidden=focus;
  if(!focus)header();
- $('screen').className=focus?'lesson':'wrap';
+ $('screen').className=focus?'lesson '+view:'wrap '+view;
  $('screen').innerHTML=({home,library,review,session,summary:report})[view]();
+ updateDock()
 }
+function updateDock(){
+ const bar=document.querySelector('.preview .listhead'),hero=document.querySelector('.feature .launch');
+ if(!bar||!hero)return;
+ bar.classList.toggle('floating',hero.getBoundingClientRect().bottom<6)
+}
+window.addEventListener('scroll',updateDock,{passive:true});
+window.addEventListener('popstate',()=>{
+ if($('modal').open)shut();
+ goto('home',true)
+});
 function pop(title,body){
  const d=$('modal');
  if(!d.open)previousFocus=document.activeElement;
@@ -155,63 +188,98 @@ function shut(){
  $('modal').close();previousFocus?.focus?.({preventScroll:true})
 }
 
-
-
-function batch(){
- return rows.filter(r=>r.a===tracks[db.level]&&!db.cards[r.id]).slice(0,db.n)
-}
-function glimpse(list){
- const r=list[index]||list[0];
- if(!r)return `<div class="cover empty"><h2>这个等级已经学完了</h2><p>换一个等级继续，或查看复习计划。</p></div>`;
- return `<div class="cover" aria-label="本组预览">
- <div class="row flip"><span>本组预览</span><div class="group">${ib('prev','back','上一条')}<span aria-live="polite">${index+1} / ${list.length}</span>${ib('forward','next','下一条')}</div></div>
- <div class="wordline"><h2 lang="en">${esc(r.c)}</h2>${speech(r)}</div>
- <p class="meaning">${esc(r.z)}</p>
- <div class="context"><div class="sentence">${example(r)}</div><p>${esc(r.t)}</p></div>
- <div class="row foot"><span>${esc(r.g)}</span>${starred(r)}</div></div>`
-}
-function dueStrip(){
- const ids=pending(),cs=Object.values(db.cards).sort((a,b)=>a.next-b.next);
- const line=ids.length?`有 ${ids.length} 条到期，先试着凭记忆写出来。`:cs.length?`下一次复习在${when(cs[0].next)}。`:'完成第一组后，每条语块都会有自己的复习时间。';
- return `<section class="strip"><div class="info">${icon('clock',24)}<div><h3>间隔复习</h3><p>${line}</p></div></div>${btn(ids.length?'due':'review',ids.length?'开始复习'+icon('arrow',17):'查看计划'+icon('next',16),'minor')}</section>`
-}
 const stages={pick:'辨认',build:'组词',write:'默写'};
-function home(){
- const list=batch(),all=rows.filter(r=>r.a===tracks[db.level]);
- const studied=all.filter(r=>db.cards[r.id]).length;
- const pause=db.run,due=pending(),today=new Date();
- const dateText=`${date(today)}　星期${'日一二三四五六'[today.getDay()]}`;
- const title=`<div class="row intro"><h1>今日学习</h1><time>${dateText}</time></div>`;
- if(pause){
-  const j=pause.jobs[pause.pos];
-  return `${title}<section class="resume panel"><div class="row"><h2>${pause.kind==='learn'?'继续学习':pause.kind==='review'?'继续复习':'继续练习'}</h2><span class="muted">共 ${pause.ids.length} 条</span></div>
-  ${progress(pause)}
-  <p>上次停在${j.extra?'巩固练习的':''}${stages[j.stage]}环节，作答进度已保留。</p>
-  <div class="row">${btn('leave','结束这组','quiet')}${btn('resume','继续'+icon('arrow'),'primary')}</div></section>${dueStrip()}<details class="guide"><summary>学习与复习规则 ${icon('down',16)}</summary>${how()}</details>`
- }
- return `${title}${due.length?dueStrip():''}
- <div class="spread">${glimpse(list)}
- <section class="plan">
- <div class="row"><h2>学习安排</h2>${ib('how','info','学习方法')}</div>
- <div class="setting"><h3>难度</h3>${prefs('level',[0,1,2],['一级 · 基础','二级 · 进阶','三级 · 高阶'],db.level,'选择难度')}</div>
- <div class="setting paired"><h3>每组语块</h3>${prefs('number',[3,5,10],['3 条','5 条','10 条'],db.n,'每组语块数')}</div>
- <div class="setting paired"><h3>辨认方式</h3>${mode()}</div>
- <div class="push"><div class="flow"><span>辨认</span>${icon('arrow',16)}<span>组词</span>${icon('arrow',16)}<span>独立默写</span></div>
- ${btn('start',list.length?`开始学习 · ${list.length} 条 ${icon('arrow')}`:'本级已学完','primary wide',disabled(!list.length))}</div>
- </section></div>
- ${due.length?'':dueStrip()}
- <div class="row under"><span>${tracks[db.level].replace(' · ','')}　已学 ${fmt(studied)} / ${fmt(all.length)} 条</span>${btn('library','按场景选词'+icon('next',16),'quiet')}</div>`
+const firstTopics=['日常 · 餐饮点单','新加坡职场 · 工作电邮','雅思 · 阅读论证'];
+const groups=tracks.map((t,i)=>{
+ const m=new Map();
+ for(const r of rows)if(r.a===t){if(!m.has(r.g))m.set(r.g,[]);m.get(r.g).push(r)}
+ return m
+});
+function remaining(level){
+ return Array.from(groups[level],([g,all])=>({g,all,list:all.filter(r=>!db.cards[r.id])})).filter(o=>o.list.length)
 }
-function how(){
- return `<div class="guide"><h3>怎样学一组语块</h3><p>先翻看例句，听读不熟的表达。开始后，先从文字或语音中选答案，再排列单词，最后把完整语块打出来。每轮会调整题目顺序。</p>
- <h3>答不出来时</h3><p>看首字母或直接看答案。默写时用过提示或没写对的语块，本组末尾会再做一次组词和默写。练习按本条语块核对，不评判其他表达是否也说得通。</p>
- <h3>把它用在自己身上</h3><p>对完答案，换个时间、地点或人物，用刚才的语块说一句。比如用 <span lang="en">book a table</span> 讲讲周末打算约谁吃饭。想留作复习，可以写在「用自己的经历造句」里。</p>
- <h3>每条语块单独安排复习</h3><p>整组里某条语块出现错答或用过提示，约 10 分钟后再练这条。独立写对后，复习间隔从 1 天逐步拉长至 3、7、14、30、60、120 天。提前练对不顺延原日期。</p>
- <p>这些是练习用的默认间隔。到期后会在学习页提醒，复习直接从默写开始。连续独立写对两轮后，只保留华文语境。需要时可点开英文例句作为提示。</p>
- <p class="sources"><a href="https://pubmed.ncbi.nlm.nih.gov/18276894/" target="_blank" rel="noopener">主动回忆研究</a><a href="https://pubmed.ncbi.nlm.nih.gov/19076480/" target="_blank" rel="noopener">间隔学习研究</a></p></div>`
+function batch(level=db.level,n=db.n,scene=preferred){
+ const pool=remaining(level);
+ const pick=pool.find(o=>o.g===scene)||pool.find(o=>o.g===firstTopics[level]&&o.list.length===o.all.length)||
+ pool.find(o=>o.list.length>=n&&o.list.length===o.all.length)||pool.find(o=>o.list.length>=n)||pool[0];
+ return pick?pick.list.slice(0,n):[]
+}
+function subject(list){
+ if(!list.length)return '本级已学完';
+ const g=list[0].g;
+ if(list.some(r=>r.g!==g))return '综合练习';
+ return ({'日常 · 餐饮点单':'在餐厅点单','新加坡职场 · 工作电邮':'工作电邮','雅思 · 阅读论证':'分析作者观点'})[g]||g.split(' · ').at(-1)
+}
+function cover(title,meta,act,label,cafe=false,sub=''){
+ return `<section class="feature"><div class="scene">
+ <div class="sceneCopy"><div class="sceneMeta">${esc(meta)}</div><h2>${esc(title)}</h2>${sub}</div>
+ <img src="./art/${cafe?'cafe':'book'}.svg" width="216" height="180" alt=""></div>
+ ${btn(act,label+icon('arrow',20),'primary launch')}</section>`
+}
+function previewList(list){
+ return `<section class="preview"><div class="row listhead"><h2>本组语块</h2>${btn('start','开始学习'+icon('arrow',16),'dock-start')}${btn('playall',icon('play',16)+'听整组','quiet','id="listenAll"')}</div>
+ ${list.map(r=>`<div class="clip" id="clip-${r.id}">${speech(r)}
+ <details><summary><div class="clipword"><strong lang="en">${esc(r.c)}</strong><span>${esc(r.z)}</span></div>${icon('down',17)}</summary>
+ <div class="clipmore">${context(r)}<div class="group">${speech(r,'slow','慢速朗读')}${starred(r)}</div></div></details></div>`).join('')}</section>`
+}
+function playall(){
+ const list=batch();stop();if(!$('listenAll'))return;
+ const token={};playlist=token;
+ $('listenAll').innerHTML=icon('pause',16)+'停止';
+ function playAt(i){
+  if(playlist!==token)return;
+  const r=list[i];if(!r)return stop();
+  const el=$('clip-'+r.id);if(!el)return stop();
+  const b=el.querySelector('button');playing=b;
+  V.play(r.c,{onStart(){
+    el.classList.add('now');b.classList.add('playing');
+    const rect=b.getBoundingClientRect();
+    if(rect.top<55||rect.bottom>innerHeight-92)b.scrollIntoView({block:'center',behavior:matchMedia('(prefers-reduced-motion:reduce)').matches?'instant':'smooth'})
+   },onEnd(){
+    b.classList.remove('playing');el.classList.remove('now');playing=null;
+    setTimeout(()=>playAt(i+1),400)
+  },onError(){stop();say('暂时无法播放，请稍后再试。')}})
+ }
+ playAt(0)
+}
+function stepAt(s){
+ const j=s.jobs[s.pos],set=s.jobs.filter(t=>!!t.extra===!!j.extra&&t.stage===j.stage);
+ const steps=j.extra?['build','write']:s.kind==='learn'?['pick','build','write']:['write'];
+ return {steps,at:steps.indexOf(j.stage),num:set.indexOf(j)+1,len:set.length,j}
+}
+function stepper(s){
+ const {steps,at,num,len,j}=stepAt(s);
+ return `<ol class="stages" aria-label="练习进度">${steps.map((k,i)=>`<li class="${i===at?'current':i<at?'past':''}" ${i===at?'aria-current="step"':''}><span>${i<at?icon('ok',15):''}${stages[k]}${i===at?`<b>${num}/${len}</b>`:''}</span><progress aria-label="${stages[k]}" value="${i===at?num:i<at?len:0}" max="${len}"></progress></li>`).join('')}</ol>`
+}
+function home(){
+ const due=pending(),s=db.run,ready=!s&&!due.length,list=batch();
+ const remainingCount=remaining(db.level).reduce((n,g)=>n+g.list.length,0);
+ const all=rows.filter(r=>r.a===tracks[db.level]).length;
+ const h=`<div class="row intro"><h1>${s?'接着学':due.length?'今日复习':'今日学习'}</h1>${s?btn('leave','结束这组','quiet muted'):ready&&list.length?btn('plan',icon('swap',17)+'换主题','quiet'):''}</div>`;
+ if(s){
+  const {j}=stepAt(s),lesson=s.ids.map(i=>byId.get(i));
+  return h+`<div class="studygrid"><div>${cover(subject(lesson),(j.extra?'错题巩固':s.kind==='review'?'到期复习':'本组练习')+' · '+s.ids.length+' 条','resume',s.kind==='review'?'继续复习':'继续学习',lesson[0].g.includes('餐饮'))}</div>
+  <section class="nextbox"><h2>练习进度</h2>${stepper(s)}<div class="location">${icon('write')}<div><small>${s.result?'上次已作答':'上次练到'}</small><p>${esc(byId.get(j.id).z)}</p></div></div></section></div>`
+ }
+ if(due.length)return h+`<div class="studygrid"><div>${cover(`复习 ${Math.min(10,due.length)} 条`,'到期 '+due.length+' 条 · 独立默写','due','开始复习')}</div><section class="nextbox"><h2>复习之后</h2>${list.length?btn('start',`<span><strong>${esc(subject(list))}</strong><small>${tracks[db.level]} · 新学 ${list.length} 条</small></span>${icon('next')}`,'linkrow'):'<p>本级全部学完了</p>'}${btn('review','查看复习安排'+icon('next',17),'quiet')}</section></div>`;
+ const hero=cover(subject(list),list.length?`${list[0].g.split(' · ')[0]} · 新学 ${list.length} 条`:`已学 ${fmt(all)} 条`,list.length?'start':'plan',list.length?'开始学习':'选择其他难度',!!list[0]?.g.includes('餐饮'));
+ return h+`<div class="studygrid"><div>${hero}
+ <div class="pcstat"><div class="row"><span>${tracks[db.level]}</span><span>已学 ${fmt(all-remainingCount)} / ${fmt(all)}</span></div><progress aria-label="本级已学" value="${all-remainingCount}" max="${all}"></progress></div></div>
+ ${list.length?previewList(list):`<section class="nextbox"><h2>接下来</h2>${btn('review','查看复习安排'+icon('next'),'quiet')}</section>`}</div>`
+}
+function plan(){
+ const available=remaining(draft.level);
+ const areas=[...new Set(available.map(o=>o.g.split(' · ')[0]))].sort((a,b)=>a.localeCompare(b,'zh-CN'));
+ const opts=available.filter(o=>!draft.area||o.g.startsWith(draft.area+' · ')).map(o=>[o.g,`${draft.area?o.g.split(' · ')[1]:o.g}（${o.list.length}）`]).sort((a,b)=>a[1].localeCompare(b[1],'zh-CN'));
+ const sample=batch(draft.level,draft.n,draft.scene);
+ pop('选择学习内容',`<div class="formstack">
+ <section><h3>难度</h3>${prefs('level',[0,1,2],tracks,draft.level,'难度')}</section>
+ <section><h3>主题</h3><div class="topic-select">${choicesSelect('area',[['','全部类别'],...areas.map(a=>[a,a])],draft.area,'类别')}${choicesSelect('subject',draft.area?opts:[['','自动推荐'],...opts],draft.scene,'学习主题')}</div></section>
+ <section><h3>每组条数</h3>${prefs('size',[3,5,10],['3 条','5 条','10 条'],draft.n,'每组条数')}</section>
+ ${btn('applyPlan',sample.length?`查看本组 · ${sample.length} 条`:'本级已学完','wide primary',disabled(!sample.length))}</div>`)
 }
 function review(){
- const ids=pending(),cards=Object.values(db.cards);
+ const ids=pending(),cards=Object.values(db.cards),resume=db.run?.kind==='review';
  const future=cards.filter(c=>c.next>Date.now()).sort((a,b)=>a.next-b.next);
  const buckets=new Map();
  for(const {next} of future){
@@ -219,16 +287,13 @@ function review(){
   if(!buckets.has(label))buckets.set(label,{n:0,first:time(next)});
   buckets.get(label).n++;
  }
- const resume=db.run?.kind==='review';
- const items=[...buckets].slice(0,7);
- return `<div class="row intro"><h1>复习计划</h1>${btn('how','复习规则'+icon('info',17),'quiet')}</div>
- <div class="review-grid"><div class="panel">
- <h2>${resume?'有一组复习尚未完成':ids.length?`${ids.length} 条语块到期了`:future.length?'暂时没有到期的语块':'从第一组开始'}</h2>
- <p>${resume?'从刚才停下的地方继续。':ids.length?'先凭记忆默写。想不起来时可以看提示，稍后再练一次。':future.length?'下一次复习在'+when(future[0].next)+'。':'学完一组语块，这里就会显示每次的复习时间。'}</p>
- ${resume?btn('resume','继续复习'+icon('arrow'),'primary'):ids.length?btn('due',`先复习 ${Math.min(ids.length,10)} 条`+icon('arrow'),'primary'):btn('home','回到学习'+icon('arrow'),'primary')}
- <div class="metrics"><span>已学 <b>${fmt(cards.length)}</b> 条</span><span>待巩固 <b>${cards.filter(c=>c.level===0).length}</b> 条</span></div>
- </div><section class="times"><h3>接下来的复习</h3>${!items.length?`<p class="muted">${ids.length?'完成这轮复习后会排入下次练习。':'还没有安排。'}</p>`:items.map(([key,{n,first}])=>`<div class="row"><span>${key}<small>从 ${first} 开始</small></span><strong>${n} 条</strong></div>`).join('')}${buckets.size>7?'<small>仅列出最近 7 个有复习任务的日期</small>':''}</section></div>
- <div class="row strip under"><span>到期时在这里复习，答案会先隐藏。</span>${btn('learned','查看已学语块'+icon('next',16),'minor')}</div>`
+ const items=[...buckets].slice(0,7),list=batch();
+ const title=resume?'上次的复习':ids.length?`${ids.length} 条待复习`:future.length?'暂时不用复习':'先学一组';
+ const subtitle=resume?'进度已保存':ids.length?'直接默写':future.length?'下次 · '+when(future[0].next):'学完自动安排复习';
+ const hero=cover(title,subtitle,resume?'resume':ids.length?'due':db.run?'resume':list.length?'start':'home',resume?'继续复习':ids.length?`复习 ${Math.min(10,ids.length)} 条`:db.run?'继续学习':list.length?cards.length?'学新语块':'学第一组':'回到学习');
+ const folders=[['weak','待巩固','again',cards.filter(c=>c.level===0).length],['stars','我的收藏','star',db.stars.length],['learned','全部已学','book',cards.length]];
+ return `<div class="row intro"><h1>复习</h1></div><div class="studygrid"><div>${hero}${items.length?`<section class="times"><h2>接下来</h2>${items.map(([key,{n,first}])=>`<div class="row"><span>${key} <small>${first} 起</small></span><strong>${n} 条</strong></div>`).join('')}</section>`:''}</div>
+ <section class="nextbox"><h2>专项练习</h2>${folders.map(([k,t,ic,n])=>btn('folder',`<span class="group">${icon(ic)}${t}</span><span class="group">${n} ${icon('next',17)}</span>`,'linkrow',`data-val="${k}" ${disabled(!n)}`)).join('')}</section></div>`
 }
 function filters(){
  let subset=rows.filter(r=>(lib.level<0||r.a===tracks[lib.level])&&(!lib.scene||lib.scene===r.g));
@@ -242,21 +307,28 @@ function filters(){
 function choicesSelect(key,options,cur,label){
  return `<select id="${key}" aria-label="${label}">${options.map(([v,t])=>`<option value="${esc(v)}" ${v===cur?'selected':''}>${esc(t)}</option>`).join('')}</select>`
 }
+const filterTags=[['all','全部'],['stars','收藏'],['weak','待巩固'],['learned','已学'],['new','未学'],['notes','造句']];
+function filterPanel(){
+ const scenes=[...new Set(rows.filter(r=>libDraft.level<0||r.a===tracks[libDraft.level]).map(r=>r.g))].sort((a,b)=>a.localeCompare(b,'zh-CN'));
+ pop('筛选语块',`<div class="formstack">
+ <section><h3>难度</h3>${choicesSelect('levels',[[-1,'全部难度'],...tracks.map((t,i)=>[i,t])],libDraft.level,'难度')}</section>
+ <section><h3>场景</h3>${choicesSelect('scenes',[['','全部场景'],...scenes.map(s=>[s,s])],libDraft.scene,'场景')}</section>
+ <section><h3>学习状态</h3>${choicesSelect('filters',filterTags,libDraft.filter,'学习状态')}</section>
+ <div class="row">${btn('resetFilters','重置','quiet')}${btn('applyFilters','查看结果','primary')}</div></div>`)
+}
 function library(){
- const scenes=[...new Set(rows.filter(r=>lib.level<0||r.a===tracks[lib.level]).map(r=>r.g))].sort((a,b)=>a.localeCompare(b,'zh-CN'));
- return `<div class="row intro"><h1>语块库</h1><span class="muted">共 ${fmt(rows.length)} 条</span></div>
- <div class="toolbar">
- <label class="finder">${icon('search',19)}<input type="search" placeholder="搜英文、华文或例句" aria-label="搜索语块" id="term" value="${esc(lib.term)}"></label>
- ${choicesSelect('levels',[[-1,'全部难度'],...tracks.map((t,i)=>[i,t])],lib.level,'难度')}
- ${choicesSelect('scenes',[['','全部场景'],...scenes.map(s=>[s,s])],lib.scene,'场景')}
- ${choicesSelect('filters',[['all','全部语块'],['stars','我的收藏'],['learned','已学'],['new','未学'],['weak','待巩固'],['notes','我的造句']],lib.filter,'学习状态')}</div>
+ const narrowed=lib.scene||lib.level>=0;
+ return `<div class="row intro"><h1>语块库</h1>${btn('filter',icon('filter',18)+(narrowed?'已筛选':'筛选'),'quiet')}</div>
+ <label class="finder">${icon('search',20)}<input type="search" placeholder="搜语块、华文或例句" aria-label="搜索语块" id="term" value="${esc(lib.term)}"></label>
+ <div class="tabs">${filterTags.map(([k,t])=>btn('tag',t,'',`data-val="${k}" ${pressed(k===lib.filter)}`)).join('')}</div>
+ ${narrowed?btn('undoFilter',esc([tracks[lib.level],lib.scene].filter(Boolean).join(' • '))+icon('close',16),'tag'):''}
  <div id="found">${results()}</div>`
 }
 function results(){
  const items=filters(),total=items.length,pages=Math.ceil(total/perPage);
  lib.pg=Math.max(0,Math.min(lib.pg,pages-1));const start=lib.pg*perPage;
  const amount=Math.min(total-start,db.n);
- return `<div class="row matching"><div class="group"><span>找到 ${fmt(total)} 条</span>${btn('clear','重置','quiet')}</div><div class="group">${ib('csv','download','导出筛选结果 CSV','',disabled(!total))}${btn('filtered',amount?`从本页练 ${amount} 条`:'开始练习','primary compact',disabled(!amount))}</div></div>
+ return `<div class="row matching"><div class="group"><span>${fmt(total)} 条</span>${lib.term||lib.filter!=='all'||lib.scene||lib.level>=0?btn('clear','重置','quiet'):''}</div><div class="group">${ib('csv','download','导出筛选结果 CSV','',disabled(!total))}${btn('filtered',amount?`练这 ${amount} 条`:'开始练习','primary compact',disabled(!amount))}</div></div>
  ${items.slice(start,start+perPage).map(r=>{
   const card=db.cards[r.id];
   return `<details class="entry"><summary><div><p class="meta">${r.a.slice(0,2)}　${esc(r.g)}</p><strong lang="en">${esc(r.c)}</strong><span>${esc(r.z)}</span></div><div class="group">${db.stars.includes(r.id)?icon('star',17):''}${icon('down')}</div></summary>
@@ -268,10 +340,8 @@ function context(r){
  return `<div class="model"><div class="sentence">${example(r)} ${V.hasVoice()?speech(r,'sentence'):''}</div><p>${esc(r.t)}</p><div class="tip">${icon('info',17)}<span>${esc(r.u)}</span></div></div>`
 }
 function journal(r){
- return `<details class="journal"><summary>${icon('write',17)}${db.notes[r.id]?'我的造句':'用自己的经历造句'}${icon('down',16)}</summary><textarea data-for="${r.id}" lang="en" maxlength="350" aria-label="我的英语例句" placeholder="Try using “${esc(r.c)}” in a sentence.">${esc(db.notes[r.id]||'')}</textarea><small>可以先说再写。笔记自动保存在本机，供自己回顾。</small></details>`
+ return `<details class="journal"><summary>${icon('write',17)}${db.notes[r.id]?'我的造句':'试写一句'}${icon('down',16)}</summary><textarea data-for="${r.id}" lang="en" maxlength="350" aria-label="我的英语例句" placeholder="Try using “${esc(r.c)}” in a sentence.">${esc(db.notes[r.id]||'')}</textarea><small>自动保存在本机</small></details>`
 }
-
-
 
 function launch(list,kind='learn'){
  if(!list.length)return goto('home');
@@ -279,7 +349,7 @@ function launch(list,kind='learn'){
   afterConfirm=()=>{db.run=null;launch(list,kind)};
   return confirmEnd('结束并开始新组')
  }
- db.run=S.create(list.map(r=>r.id),kind);index=0;
+ db.run=S.create(list.map(r=>r.id),kind);if(kind==='learn'){preferred='';delete db.topic}
  save();goto('session')
 }
 function confirmEnd(label){
@@ -294,48 +364,40 @@ function initQuestion(){
  }
  return s.question
 }
-function progress(s){
- const done=s.pos+Number(!!s.result),total=s.jobs.length;
- return `<progress value="${done}" max="${total}" aria-label="本组进度"></progress>`
-}
 function session(){
- const s=db.run,j=current(),r=byId.get(j.id),q=initQuestion();
- const step=s.jobs.filter(t=>!!t.extra===!!j.extra&&t.stage===j.stage);
- const now=step.indexOf(j)+1;
- const steps=j.extra?['build','write']:s.kind==='learn'?['pick','build','write']:['write'];
- const label=j.extra?'错题巩固':s.kind==='review'?'到期复习':s.kind==='custom'?'自主练习':'学习';
- const detail=steps.map((k,i)=>`<span class="${k===j.stage?'active':i<steps.indexOf(j.stage)?'done':''}">${i<steps.indexOf(j.stage)?icon('ok',15):''}${stages[k]}</span>`).join(icon('next',15));
- return `<div class="row lesson-head">${btn('home',icon('close',22)+'<span>暂停</span>','exit')}<div class="group steps">${steps.length===1||j.extra?`<strong>${label}</strong>`:''}${detail}</div><span class="ratio">${now} / ${step.length}</span></div>${progress(s)}
- <section class="paper"><div class="row overline"><span>${r.a.slice(0,2)}　${esc(r.g)}</span>${s.result?starred(r):j.stage==='pick'?mode():starred(r)}</div>
- ${s.result?feedback(s,j,r):question(j,r,q)}</section>`
+ const s=db.run,{j,steps}=stepAt(s),r=byId.get(j.id),q=initQuestion();
+ const title=j.extra?'错题巩固':s.kind==='review'?'到期复习':s.kind==='custom'?'自主练习':subject(s.ids.map(id=>byId.get(id)));
+ return `<div class="lesson-head"><div class="row">
+ ${btn('home',icon('pause',18)+'暂停','exit')}<strong>${esc(title)}</strong>${starred(r)}</div>
+ ${stepper(s)}</div><section class="paper">${s.result?feedback(s,j,r):question(j,r,q)}</section>`
 }
 function question(j,r,q){
  const late=j.stage==='write'&&!j.extra&&db.run.kind==='review'&&db.cards[j.id]?.level>=2;
- return `<div class="prompt"><h1>${esc(r.z)}</h1>
- ${late&&!q.reveal?`<div class="meaning">${esc(r.t)}</div>${btn('reveal',icon('eye',17)+'提示英文句型','quiet')}`:`<div class="sentence">${example(r,true)}</div>`}</div>
+ const label=j.stage==='pick'?(db.mode==='audio'?'听一听，选出答案':'选出对应的语块'):j.stage==='build'?'按顺序点选单词':'写出完整语块';
+ return `<div class="row instruction"><span>${label}</span>${j.stage==='pick'?mode():j.stage==='write'&&!q.hint?btn('hint',icon('idea',16)+'首字母提示','quiet hint'):''}</div>
+ <div class="prompt"><h1>${esc(r.z)}</h1>
+ ${late&&!q.reveal?`<div class="meaning">${esc(r.t)}</div>${btn('reveal',icon('eye',17)+'看英文提示','quiet')}`:`<div class="sentence">${example(r,true)}</div>`}</div>
  ${j.stage==='pick'?optionUI(q):j.stage==='build'?`<div id="assembly">${assembly(q)}</div>`:typing(q,r)}
- <div class="row tools">${btn('skip',j.stage==='pick'?'先看答案':'想不起来','quiet')}${j.stage==='pick'?'':btn('submit','检查答案'+icon('arrow',19),'primary',`id="submit" ${disabled(j.stage==='build'?q.used.length<q.words.length:!q.input.trim())}`)}</div>`
+ <div class="tools ${j.stage==='pick'?'skipbar':''}">${btn('skip','先看答案','quiet muted')}${j.stage==='pick'?'':btn('submit','检查答案','primary',`id="submit" ${disabled(j.stage==='build'?q.used.length<q.words.length:!q.input.trim())}`)}</div>`
 }
 function optionUI(q){
  const audio=db.mode==='audio';
- const label=audio?'点声波试听，再选择对应的语块。':'选出符合句意的语块';
- return `<p class="instruction">${label}</p><div class="answers ${audio?'listening':''}">${q.options.map((id,i)=>{
+ return `<div class="answers ${audio?'listening':''}">${q.options.map((id,i)=>{
   const key='ABCD'[i];
   if(!audio)return btn('choose',`<span class="key">${key}</span><span lang="en">${esc(byId.get(id).c)}</span>`,'option',`data-idx="${i}"`);
-  return `<div class="audio-option">
-   ${btn('hear',`<span class="key">${key}</span>${icon('wave',26)}${q.played.includes(i)?icon('ok',16):''}`,'hear',`aria-label="播放选项 ${key}" data-idx="${i}"`)}
+  return `<div class="audio-option">${btn('hear',`<span class="key">${key}</span>${icon('wave',24)}<span class="hearlabel">${q.played.includes(i)?'重听':'播放'}</span>`,'hear',`aria-label="播放选项 ${key}" data-idx="${i}"`)}
    ${btn('choose',`选 ${key}`,'choose',`id="answer${i}" data-idx="${i}" ${disabled(!q.played.includes(i))}`)}</div>`
  }).join('')}</div>`
 }
 function assembly(q){
- return `<div class="row instruction"><span>依次选词，点已选的词可撤回</span>${ib('undo','undo','撤回上一个词','',disabled(!q.used.length))}</div>
- <div class="arranged" aria-live="polite">${q.used.map(i=>btn('remove',esc(q.words[i]),'piece',`lang="en" data-idx="${i}"`)).join('')||'<span>在这里组成语块</span>'}</div>
+ return `<div class="arranged"><div class="assembled" aria-live="polite">${q.used.map(i=>btn('remove',esc(q.words[i]),'piece',`lang="en" data-idx="${i}"`)).join('')||'<span>点下方的词，拼成语块</span>'}</div>
+ ${ib('undo','undo','撤回上一个词','',disabled(!q.used.length))}</div>
  <div class="pieces">${q.words.map((w,i)=>btn('piece',esc(w),'piece',`data-idx="${i}" lang="en" ${disabled(q.used.includes(i))}`)).join('')}</div>`
 }
 function typing(q,r){
  const firsts=r.c.replaceAll(',','').split(' ').map(w=>w.slice(0,1)+'·'.repeat(Math.max(1,w.length-1))).join('  ');
- return `<label for="answer" class="instruction">默写完整语块</label><input type="text" lang="en" inputmode="text" enterkeyhint="done" id="answer" placeholder="Type the chunk here" maxlength="130" spellcheck="false" autocapitalize="none" autocomplete="off" autocorrect="off" value="${esc(q.input)}">
- ${q.hint?`<p class="initials" lang="en">${esc(firsts)}</p>`:btn('hint','提示首字母','quiet hint')}`
+ return `<input type="text" lang="en" inputmode="text" enterkeyhint="done" id="answer" aria-label="默写完整语块" placeholder="Type your answer" maxlength="130" spellcheck="false" autocapitalize="none" autocomplete="off" autocorrect="off" value="${esc(q.input)}">
+ ${q.hint?`<p class="initials" lang="en">${esc(firsts)}</p>`:''}`
 }
 function contrast(input,chunk){
  const clean=s=>s.normalize('NFKC').replace(/[‘’]/g,"'").replace(/[,，?!。.!：;“”"]+/g,' ').trim().split(/\s+/);
@@ -360,18 +422,15 @@ function contrast(input,chunk){
 }
 function feedback(s,j,r){
  const {ok,input,assisted}=s.result;
- const issued=s.issues[j.id];
- const lead=ok?assisted?'提示后写对了':j.extra&&j.stage==='write'?'这次写对了':({pick:'选对了',build:'词序正确',write:'默写正确'})[j.stage]:input?'再看一次这个搭配':'先熟悉这个搭配';
- const planned=s.done[j.id];
+ const lead=ok?assisted?'提示后答对了':({pick:'选对了',build:'词序正确',write:'默写正确'})[j.stage]:input?'再看一下':'记住这个搭配';
  const from=qAnswer(s.question,input);
  const previous=!ok&&input?`<p class="attempt">你的答案　<span lang="en">${esc(input)}</span>${from?'　'+esc(from.z):''}</p>${j.stage!=='pick'?contrast(input,r.c):''}`:'';
- const note=j.stage==='write'?(planned.stayed?'提前练习，原复习时间保留。':issued?(j.extra?'约 10 分钟后再复习。':!ok||assisted?'这组末尾再练一次，约 10 分钟后复习。':'这条曾经用过提示或答错，约 10 分钟后复习。'):`下次复习　${when(planned.next)}`):(!ok?'稍后还会再练这条。':'');
  const upcoming=s.jobs[s.pos+1];
- const action=!upcoming?'查看小结':upcoming.extra&&!j.extra?'巩固错题':upcoming.stage!==j.stage?'开始'+stages[upcoming.stage]:'下一题';
- return `<div class="feedback"><div role="status" class="verdict ${ok?'':'revisit'}">${icon(ok?'ok':'again')}${lead}</div>
- ${previous}<div class="wordline"><h1 lang="en">${esc(r.c)}</h1><div class="group">${speech(r)}${speech(r,'slow','慢速')}</div></div>
- <p class="meaning">${esc(r.z)}</p>${context(r)}${j.stage==='write'?journal(r):''}</div>
- <div class="row tools end"><span class="muted">${note}</span>${btn('next',action+icon('arrow',18),'primary')}</div>`
+ const action=!upcoming?'查看小结':upcoming.extra&&!j.extra?'再练错题':upcoming.stage!==j.stage?'开始'+stages[upcoming.stage]:'下一题';
+ return `<div class="feedback"><div role="status" class="verdict ${ok?'':'revisit'}">${icon(ok?'ok':'again',19)}${lead}</div>
+ <div class="solution"><h1 lang="en">${esc(r.c)}</h1><p class="meaning">${esc(r.z)}</p><div class="group">${speech(r,'normal','朗读')}${speech(r,'slow','慢速')}</div></div>
+ ${previous}${context(r)}${j.stage==='write'?journal(r):''}</div>
+ <div class="tools end">${btn('next',action+icon('arrow',19),'primary wide')}</div>`
 }
 function qAnswer(q,str){
  return q.options.map(id=>byId.get(id)).find(x=>x.c===str)
@@ -406,19 +465,17 @@ function advance(){
 function report(){
  const s=summary,rest=s.ids.filter(id=>s.issues[id]).length;
  const count=s.ids.filter(id=>s.done[id]?.firstTry).length;
- const upcoming=pending();
- return `<section class="paper recap"><div class="row"><h1>本组小结</h1>${ib('home','close','回到学习')}</div>
- <p>首次独立默写答对 ${count} / ${s.ids.length} 条。${rest?`有 ${rest} 条在练习中出错或用过提示，约 10 分钟后再练。`:'下次复习直接从默写开始。'}</p>
+ const upcoming=pending(),list=batch();
+ const action=upcoming.length?btn('due','继续复习'+icon('arrow'),'primary'):list.length?btn('start','学下一组'+icon('arrow'),'primary'):btn('review','查看复习','primary');
+ return `<section class="paper recap"><div class="row"><h1>这组完成了</h1>${ib('home','close','回到学习')}</div>
+ <div class="recapStats"><div>独立默写正确 <strong>${count} / ${s.ids.length}</strong></div><div>待巩固 <strong>${rest} 条</strong></div></div>
  <div class="row recapTitles"><span>本组语块</span><span>下次复习</span></div>
  ${s.ids.map(id=>{
    const r=byId.get(id);
    return `<div class="row recapLine"><div class="group">${speech(r)}<div><strong lang="en">${esc(r.c)}</strong><small>${esc(r.z)}</small></div></div><span class="${s.issues[id]?'soon':''}">${when(s.done[id].next)}</span></div>`
  }).join('')}
- <div class="row tools">${btn('review','复习计划','quiet')}${upcoming.length?btn('due','继续复习'+icon('arrow'),'primary'):btn('home','回到学习'+icon('arrow'),'primary')}</div></section>`
+ <div class="tools">${btn('home','回到首页','quiet')}${action}</div></section>`
 }
-
-
-
 function download(name,text,type){
  const a=document.createElement('a');
  a.href=URL.createObjectURL(new Blob([text],{type}));a.download=name;
@@ -435,12 +492,12 @@ function exportList(){
  download('English-Chunks-'+subset.length+'.csv','\ufeff'+csv,'text/csv;charset=utf-8')
 }
 function settings(){
- pop('学习设置',`<div class="settings"><div class="row"><h3>辨认方式</h3>${mode()}</div>
- <p>点播放时才加载该条语块的美式英语合成语音。整句朗读需要浏览器提供英文语音。</p>
- <div class="row"><h3>每组新语块</h3>${prefs('number',[3,5,10],['3 条','5 条','10 条'],db.n,'每组语块数')}</div>
- <h3>进度备份</h3><p>已学 ${Object.keys(db.cards).length} 条，收藏 ${db.stars.length} 条。进度、造句和未完成练习保存在此浏览器。换设备、换浏览器或清理网页数据前，请先导出备份。</p>
- <div class="group">${btn('export',icon('download',17)+'导出备份','primary compact')}${btn('import','导入备份','minor')}</div>
- <div class="row">${btn('how','学习与复习规则'+icon('next',16),'quiet')}</div></div>`)
+ pop('学习设置',`<div class="formstack">
+ <section><h3>辨认方式</h3>${mode()}</section>
+ <section><h3>每组条数</h3>${prefs('number',[3,5,10],['3 条','5 条','10 条'],db.n,'每组语块数')}</section>
+ <div><h3>本机进度</h3><p>已学 ${Object.keys(db.cards).length} 条，收藏 ${db.stars.length} 条。换设备前先导出备份。</p>
+ <div class="group">${btn('export',icon('download',17)+'导出备份','minor')}${btn('import','导入备份','minor')}</div></div>
+ ${btn('close','完成','wide primary')}</div>`)
 }
 $('restore').addEventListener('change',async e=>{
  const file=e.target.files[0];if(!file)return;e.target.value='';
@@ -476,23 +533,32 @@ function learnDue(){
 }
 function click(b){
  const a=b.dataset.act,v=b.dataset.val,i=Number(b.dataset.idx),q=db.run?.question;
- if(a!=='speak'&&a!=='hear'&&a!=='star')stop();
+ if(a!=='speak'&&a!=='hear'&&a!=='star'&&a!=='playall')stop();
  switch(a){
   case 'home':case 'review':case 'library':return goto(a);
   case 'learned':Object.assign(lib,{term:'',level:-1,scene:'',filter:'learned',pg:0});return goto('library');
   case 'close':return shut();
   case 'settings':return settings();
-  case 'how':return pop('学习与复习',how());
+  case 'plan':draft={level:db.level,n:db.n,scene:preferred,area:preferred.split(' · ')[0]};return plan();
+  case 'applyPlan':db.level=draft.level;db.n=draft.n;preferred=draft.scene;db.topic=preferred;save();shut();return goto('home');
+  case 'size':draft.n=Number(v);return plan();
+  case 'playall':return playlist?stop():playall();
+  case 'tag':lib.filter=v;lib.pg=0;return draw();
+  case 'filter':libDraft={...lib};return filterPanel();
+  case 'resetFilters':libDraft={...lib,level:-1,scene:'',filter:'all'};return filterPanel();
+  case 'applyFilters':Object.assign(lib,libDraft,{pg:0});shut();return draw();
+  case 'undoFilter':Object.assign(lib,{level:-1,scene:'',pg:0});return draw();
+  case 'folder':Object.assign(lib,{level:-1,scene:'',term:'',pg:0,filter:v});return goto('library');
   case 'export':return backup();
   case 'import':return $('restore').click();
-  case 'replace':db=imported;imported=null;index=0;summary=null;shut();save();goto('home');return say('已导入学习进度');
+  case 'replace':db=imported;imported=null;preferred=typeof db.topic==='string'&&groups[db.level].has(db.topic)?db.topic:'';summary=null;shut();save();goto('home');return say('已导入学习进度');
   case 'star':return toggleStar(b);
   case 'speak':{
    const r=byId.get(b.dataset.id);
    return speak(b,b.dataset.kind==='sentence'?r.e:r.c,b.dataset.kind==='slow')
   }
-  case 'level':db.level=Number(v);index=0;save();return draw();
-  case 'number':db.n=Number(v);index=0;save();draw();if($('modal').open)settings();return;
+  case 'level':draft.level=Number(v);draft.scene='';draft.area='';return plan();
+  case 'number':db.n=Number(v);save();draw();if($('modal').open)settings();return;
   case 'mode':
    if(v==='audio'&&!V.available()){
      db.mode='text';save();
@@ -501,12 +567,7 @@ function click(b){
      return draw()
    }
    db.mode=v;save();draw();if($('modal').open)settings();return;
-  case 'prev':case 'forward':index=(index+(a==='prev'?-1:1)+batch().length)%batch().length;return draw();
-  case 'start':{
-   const list=batch();
-   if(list.length>1)list.push(list.splice(index,1)[0]);
-   return launch(list)
-  }
+  case 'start':return launch(batch());
   case 'due':return learnDue();
   case 'resume':if($('modal').open)shut();return goto(db.run?'session':'home');
   case 'leave':afterConfirm=()=>{db.run=null;save();goto('home')};return confirmEnd('结束这组');
@@ -525,7 +586,7 @@ function click(b){
   case 'hear':return speak(b,byId.get(q.options[i]).c,false,()=>{
     if(!q.played.includes(i))q.played.push(i);save();
     const key=$('answer'+i);if(key)key.disabled=false;
-    if(b.querySelectorAll('svg').length===1)b.insertAdjacentHTML('beforeend',icon('ok',16))
+    b.querySelector('.hearlabel').textContent='重听'
   });
   case 'skip':return grade(b,true);
   case 'submit':case 'choose':return grade(b);
@@ -548,11 +609,15 @@ document.addEventListener('click',e=>{
 document.addEventListener('change',e=>{
  const {id,value}=e.target;
  if(id==='pages')return setPage(Number(value));
- if(id==='levels'){lib.level=Number(value);lib.scene=''}
- else if(id==='scenes')lib.scene=value;
- else if(id==='filters')lib.filter=value;
- else return;
- lib.pg=0;draw()
+ if(id==='area'){
+  draft.area=value;
+  draft.scene=value?remaining(draft.level).find(o=>o.g.startsWith(value+' · '))?.g||'':'';
+  return plan()
+ }
+ if(id==='subject'){draft.scene=value;return plan()}
+ if(id==='levels'){libDraft.level=Number(value);libDraft.scene='';return filterPanel()}
+ if(id==='scenes')libDraft.scene=value;
+ if(id==='filters')libDraft.filter=value;
 });
 document.addEventListener('input',e=>{
  const b=e.target;
@@ -580,7 +645,7 @@ document.addEventListener('keydown',e=>{
 });
 function tick(){
  if(view==='session'||view==='summary'||document.hidden||$('modal').open)return;
- if(pending().length!==lastDue){
+ if(!playlist&&pending().length!==lastDue){
   if(view==='library')header();
   else draw()
  }
@@ -588,6 +653,22 @@ function tick(){
 setInterval(tick,15000);
 document.addEventListener('visibilitychange',()=>{if(document.hidden)stop();else tick()});
 window.addEventListener('pageshow',tick);
+$('modal').addEventListener('click',e=>{
+ if(e.target!==$('modal'))return;
+ const box=$('modal').getBoundingClientRect();
+ if(e.clientX<box.left||e.clientX>box.right||e.clientY<box.top||e.clientY>box.bottom)shut()
+});
+function fitKeyboard(){
+ const vv=window.visualViewport;
+ if(!vv)return;
+ const shrunk=document.activeElement?.id==='answer'&&window.innerHeight-vv.height>110;
+ document.body.classList.toggle('keyboard',shrunk);
+ document.documentElement.style.setProperty('--typing-space',shrunk?Math.max(0,window.innerHeight-vv.height-vv.offsetTop)+'px':'0px')
+}
+window.visualViewport?.addEventListener('resize',fitKeyboard);
+window.visualViewport?.addEventListener('scroll',fitKeyboard);
+document.addEventListener('focusin',fitKeyboard);
+document.addEventListener('focusout',()=>setTimeout(fitKeyboard,80));
 draw();
 
 })().catch(error=>{
