@@ -297,7 +297,9 @@ body:has(.lesson) #toast{bottom:auto;top:60px}
  .tools .primary{max-width:67%}
  .keyboard .tools{bottom:var(--typing-space);padding:9px 0}
  .keyboard .lesson{padding-bottom:var(--typing-space)}
- .keyboard .lesson-head .row,.keyboard .instruction{display:none}
+ .keyboard .lesson-head .row{display:none}
+ .keyboard .lesson-head{margin-bottom:4px}
+ .keyboard .instruction{margin-bottom:5px}
  .keyboard .prompt{margin:0 0 14px}
  .keyboard .prompt h1{font-size:21px}
  .keyboard .prompt .sentence{font-size:20px}

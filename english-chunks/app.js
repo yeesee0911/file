@@ -661,7 +661,9 @@ $('modal').addEventListener('click',e=>{
 function fitKeyboard(){
  const vv=window.visualViewport;
  if(!vv)return;
- const shrunk=document.activeElement?.id==='answer'&&window.innerHeight-vv.height>110;
+ // Keep the action bar still between the field losing focus and the tap landing.
+ const shrunk=!!$('answer')&&window.innerHeight-vv.height>110&&
+   (document.activeElement?.id==='answer'||document.body.classList.contains('keyboard'));
  document.body.classList.toggle('keyboard',shrunk);
  document.documentElement.style.setProperty('--typing-space',shrunk?Math.max(0,window.innerHeight-vv.height-vv.offsetTop)+'px':'0px')
 }
