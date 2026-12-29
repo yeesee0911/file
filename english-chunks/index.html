@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="zh-Hans">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="color-scheme" content="light"><meta name="theme-color" content="#f7f8f5">
+<title>英语语块 · 学习与复习</title>
+<meta name="description" content="3,125 条常用英语语块，按三个难度练习文字辨认、听音、组词和默写。每条语块都有自己的复习时间。">
+<link rel="icon" href="./book.svg" type="image/svg+xml">
+<link rel="preload" href="./data/chunks.json?v=c4d854ef8e" as="fetch" crossorigin>
+<link rel="stylesheet" href="./style.css?v=31a7ebcf48">
+<script defer src="./schedule.js?v=17652a4ee0"></script>
+<script defer src="./questions.js?v=aa9ac5bd34"></script>
+<script defer src="./voice.js?v=c4cb417d3b"></script>
+<script defer src="./app.js?v=8ef538a60c"></script>
+</head>
+<body>
+<header id="top"></header>
+<div id="notice" role="alert" hidden></div>
+<main id="screen" class="wrap"><div class="boot"><h1>英语语块</h1><p role="status">正在准备本组语块…</p><noscript>请允许浏览器运行 JavaScript 后刷新。</noscript></div></main>
+<dialog id="modal" aria-labelledby="dlgTitle"></dialog>
+<div id="toast" role="status"></div>
+<input type="file" id="restore" accept=".json,application/json" hidden>
+</body></html>
