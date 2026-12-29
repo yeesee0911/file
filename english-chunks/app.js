@@ -6,7 +6,7 @@ const controller = new AbortController();
 const timeout = setTimeout(() => controller.abort(), 20000);
 let bank;
 try {
- const response = await fetch('./data/chunks.json?v=c4d854ef8e', {signal:controller.signal});
+ const response = await fetch('./data/chunks.json?v=c28a5f1e3d', {signal:controller.signal});
  if(!response.ok) throw new Error('Corpus unavailable, HTTP ' + response.status);
  bank = await response.json();
  if(!bank.rows?.length||bank.tracks?.length!==3)throw new Error('Missing data');
@@ -19,6 +19,7 @@ const esc=s=>String(s??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replac
 const fmt=n=>n.toLocaleString('en-US');
 const KEY='english.chunks.study.v2';
 const paths={
+ shuffle:'M3 6h3c5 0 7 12 12 12h3m-3-3 3 3-3 3M3 18h3c1.8 0 3.1-1.3 4.4-3.2m3.2-5.6C15 7.3 16.2 6 18 6h3m-3-3 3 3-3 3',
  home:'M3 10 12 2.7 21 10v10a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1Z',
  review:'M3.4 10a8.8 8.8 0 1 1 1 6M3.4 4.5V10H9M12 7v5l3 2',
  library:'M3 4h4v16H3zm7 0h3v16h-3zm6 1 3-1 3 15-3 1z',
@@ -52,7 +53,7 @@ const disabled=v=>v?'disabled':'';
 const pressed=v=>`aria-pressed="${Boolean(v)}"`;
 const prefs=(key,values,labels,cur,title)=>`<div class="seg" role="group" aria-label="${title}">${values.map((v,i)=>btn(key,labels[i],'',`data-val="${v}" ${pressed(cur===v)}`)).join('')}</div>`;
 const mode=()=>prefs('mode',['text','audio'],['文字',icon('ear',17)+'听音'],db.mode,'辨认方式');
-let toastTimer,playing,lastDue,view='home',summary,imported,afterConfirm,previousFocus,playlist,preferred='',draft,libDraft;
+let toastTimer,playing,lastDue,view='home',summary,imported,afterConfirm,previousFocus,draft,libDraft;
 const lib={level:-1,scene:'',term:'',pg:0,filter:'all'};
 const perPage=10;
 function say(text){
@@ -102,10 +103,14 @@ function check(d){
    if(j.stage==='build')ok(q.words.slice().sort().join(' ')===Q.pieces(byId.get(j.id).c).sort().join(' '));
   }
  }
+ if(typeof d.topic==='string'){
+  const scene=d.topic.split(' · ').at(-1);
+  if(rows.some(r=>r.a===tracks[d.level]&&r.g===scene))d.topic=scene;
+  else delete d.topic
+ }else delete d.topic;
  return d
 }
 let db=load();
-if(typeof db.topic==='string'&&rows.some(r=>r.a===tracks[db.level]&&r.g===db.topic&&!db.cards[r.id]))preferred=db.topic;
 const pending=()=>S.dueList(db.cards);
 const date=(t,year=false)=>new Date(t).toLocaleDateString('zh-CN',{...(year?{year:'numeric'}:{}),month:'long',day:'numeric'});
 const time=t=>new Date(t).toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
@@ -126,7 +131,7 @@ function starred(r){
 const speech=(r,kind='normal',label='')=>btn('speak',(kind==='slow'?'':icon('sound',20))+label,'speak '+(label?'named':'icon'),`data-id="${r.id}" data-kind="${kind}" aria-label="${kind==='sentence'?'朗读例句':kind==='slow'?'慢速播放':'朗读语块'}"`);
 function stop(){
  V.stop();playing?.classList.remove('playing');playing=null;
- if(playlist){playlist=null;document.querySelectorAll('.clip.now').forEach(el=>el.classList.remove('now'));if($('listenAll'))$('listenAll').innerHTML=icon('play',16)+'听整组'}
+
 }
 function speak(b,text,slow,heard){
  stop(); playing=b;
@@ -160,20 +165,22 @@ function goto(v,fromBack=false){
  if(v==='session'&&$('answer')&&matchMedia('(pointer:fine)').matches)$('answer').focus({preventScroll:true});
  else $('screen').focus({preventScroll:true})
 }
+function fitDaily(){
+ const example=$('daily')?.querySelector('.daily-example'), launch=document.querySelector('.study-actions .launch');
+ if(!example||!launch||!matchMedia('(max-width:800px)').matches)return;
+ const nav=document.querySelector('#top nav');
+ if(launch.getBoundingClientRect().bottom+window.scrollY>nav.getBoundingClientRect().top-6){
+  example.open=false;example.classList.add('compact-example')
+ }
+}
 function draw(){
  stop();const focus=view==='session'||view==='summary';
  $('top').hidden=focus;
  if(!focus)header();
  $('screen').className=focus?'lesson '+view:'wrap '+view;
  $('screen').innerHTML=({home,library,review,session,summary:report})[view]();
- updateDock()
+ if(view==='home')fitDaily()
 }
-function updateDock(){
- const bar=document.querySelector('.preview .listhead'),hero=document.querySelector('.feature .launch');
- if(!bar||!hero)return;
- bar.classList.toggle('floating',hero.getBoundingClientRect().bottom<6)
-}
-window.addEventListener('scroll',updateDock,{passive:true});
 window.addEventListener('popstate',()=>{
  if($('modal').open)shut();
  goto('home',true)
@@ -189,26 +196,15 @@ function shut(){
 }
 
 const stages={pick:'辨认',build:'组词',write:'默写'};
-const firstTopics=['日常 · 餐饮点单','新加坡职场 · 工作电邮','雅思 · 阅读论证'];
-const groups=tracks.map((t,i)=>{
- const m=new Map();
- for(const r of rows)if(r.a===t){if(!m.has(r.g))m.set(r.g,[]);m.get(r.g).push(r)}
- return m
-});
-function remaining(level){
- return Array.from(groups[level],([g,all])=>({g,all,list:all.filter(r=>!db.cards[r.id])})).filter(o=>o.list.length)
+function scenesFor(level,onlyNew=false){
+ const options=new Set();
+ for(const r of (level<0?rows:dailyChoices[level])){
+  if(!onlyNew||!db.cards[r.id])options.add(r.g)
+ }
+ return [['','全部场景'],...Array.from(options).sort((a,b)=>a.localeCompare(b,'zh-CN')).map(g=>[g,g])]
 }
-function batch(level=db.level,n=db.n,scene=preferred){
- const pool=remaining(level);
- const pick=pool.find(o=>o.g===scene)||pool.find(o=>o.g===firstTopics[level]&&o.list.length===o.all.length)||
- pool.find(o=>o.list.length>=n&&o.list.length===o.all.length)||pool.find(o=>o.list.length>=n)||pool[0];
- return pick?pick.list.slice(0,n):[]
-}
-function subject(list){
- if(!list.length)return '本级已学完';
- const g=list[0].g;
- if(list.some(r=>r.g!==g))return '综合练习';
- return ({'日常 · 餐饮点单':'在餐厅点单','新加坡职场 · 工作电邮':'工作电邮','雅思 · 阅读论证':'分析作者观点'})[g]||g.split(' · ').at(-1)
+function batch(level=db.level,n=db.n,scene=db.topic){
+ return dailyChoices[level].filter(r=>!db.cards[r.id]&&(!scene||r.g===scene)).slice(0,n)
 }
 function cover(title,meta,act,label,cafe=false,sub=''){
  return `<section class="feature"><div class="scene">
@@ -216,31 +212,42 @@ function cover(title,meta,act,label,cafe=false,sub=''){
  <img src="./art/${cafe?'cafe':'book'}.svg" width="216" height="180" alt=""></div>
  ${btn(act,label+icon('arrow',20),'primary launch')}</section>`
 }
-function previewList(list){
- return `<section class="preview"><div class="row listhead"><h2>本组语块</h2>${btn('start','开始学习'+icon('arrow',16),'dock-start')}${btn('playall',icon('play',16)+'听整组','quiet','id="listenAll"')}</div>
- ${list.map(r=>`<div class="clip" id="clip-${r.id}">${speech(r)}
- <details><summary><div class="clipword"><strong lang="en">${esc(r.c)}</strong><span>${esc(r.z)}</span></div>${icon('down',17)}</summary>
- <div class="clipmore">${context(r)}<div class="group">${speech(r,'slow','慢速朗读')}${starred(r)}</div></div></details></div>`).join('')}</section>`
+
+const dailyChoices=tracks.map(t=>rows.filter(r=>r.a===t));
+const dailyMemory=new Map();
+let lastDay='';
+function localDay(){
+ const d=new Date();
+ return [d.getFullYear(),d.getMonth()+1,d.getDate()].join('-')
 }
-function playall(){
- const list=batch();stop();if(!$('listenAll'))return;
- const token={};playlist=token;
- $('listenAll').innerHTML=icon('pause',16)+'停止';
- function playAt(i){
-  if(playlist!==token)return;
-  const r=list[i];if(!r)return stop();
-  const el=$('clip-'+r.id);if(!el)return stop();
-  const b=el.querySelector('button');playing=b;
-  V.play(r.c,{onStart(){
-    el.classList.add('now');b.classList.add('playing');
-    const rect=b.getBoundingClientRect();
-    if(rect.top<55||rect.bottom>innerHeight-92)b.scrollIntoView({block:'center',behavior:matchMedia('(prefers-reduced-motion:reduce)').matches?'instant':'smooth'})
-   },onEnd(){
-    b.classList.remove('playing');el.classList.remove('now');playing=null;
-    setTimeout(()=>playAt(i+1),400)
-  },onError(){stop();say('暂时无法播放，请稍后再试。')}})
- }
- playAt(0)
+function todayChunk(shuffle=false){
+ const key='english.chunks.daily.'+db.level,day=localDay();
+ let record=dailyMemory.get(key);
+ try{
+  const saved=JSON.parse(localStorage.getItem(key));
+  if(saved&&typeof saved.day==='string'&&Array.isArray(saved.recent))record=saved
+ }catch{}
+ const pool=dailyChoices[db.level];
+ const old=record?.recent.filter(id=>byId.get(id)?.a===tracks[db.level]).slice(0,24)||[];
+ if(!shuffle&&record?.day===day&&old.length)return byId.get(old[0]);
+ // Leave the active set and upcoming test answers out of the daily card.
+ const avoid=new Set([...pending(),...(db.run?.ids||batch().map(r=>r.id))]);
+ const fresh=pool.filter(r=>!old.includes(r.id));
+ const eligible=fresh.filter(r=>!avoid.has(r.id));
+ const options=eligible.length?eligible:fresh;
+ const r=options[Math.floor(Math.random()*options.length)];
+ record={day,recent:[r.id,...old.slice(0,23)]};
+ dailyMemory.set(key,record);
+ try{localStorage.setItem(key,JSON.stringify(record))}catch{}
+ return r
+}
+function dailyCard(r){
+ const stamp=date(Date.now())+'　'+new Date().toLocaleDateString('zh-CN',{weekday:'long'});
+ return `<div class="row daily-meta"><time>${stamp}</time>${starred(r)}</div>
+ <div class="daily-main${r.c.length>24?' long':''}"><div class="daily-copy"><h2 class="daily-word" lang="en">${esc(r.c)}</h2><p>${esc(r.z)}</p>
+ <div class="group daily-audio">${speech(r,'normal','朗读')}${speech(r,'slow','慢速')}</div></div>
+ <img alt="" src="./art/book.svg" width="132" height="110"></div>
+ <details class="daily-example" open><summary>例句${icon('down',16)}</summary><div class="sentence">${example(r)}</div><p>${esc(r.t)}</p></details>`
 }
 function stepAt(s){
  const j=s.jobs[s.pos],set=s.jobs.filter(t=>!!t.extra===!!j.extra&&t.stage===j.stage);
@@ -252,31 +259,39 @@ function stepper(s){
  return `<ol class="stages" aria-label="练习进度">${steps.map((k,i)=>`<li class="${i===at?'current':i<at?'past':''}" ${i===at?'aria-current="step"':''}><span>${i<at?icon('ok',15):''}${stages[k]}${i===at?`<b>${num}/${len}</b>`:''}</span><progress aria-label="${stages[k]}" value="${i===at?num:i<at?len:0}" max="${len}"></progress></li>`).join('')}</ol>`
 }
 function home(){
- const due=pending(),s=db.run,ready=!s&&!due.length,list=batch();
- const remainingCount=remaining(db.level).reduce((n,g)=>n+g.list.length,0);
- const all=rows.filter(r=>r.a===tracks[db.level]).length;
- const h=`<div class="row intro"><h1>${s?'接着学':due.length?'今日复习':'今日学习'}</h1>${s?btn('leave','结束这组','quiet muted'):ready&&list.length?btn('plan',icon('swap',17)+'换主题','quiet'):''}</div>`;
+ if(db.topic&&!batch().length){delete db.topic;save()}
+ const due=pending(),s=db.run,list=batch(),daily=todayChunk();
+ lastDay=localDay();
+ const all=dailyChoices[db.level],studied=all.filter(r=>db.cards[r.id]).length;
+ let actions='';
  if(s){
-  const {j}=stepAt(s),lesson=s.ids.map(i=>byId.get(i));
-  return h+`<div class="studygrid"><div>${cover(subject(lesson),(j.extra?'错题巩固':s.kind==='review'?'到期复习':'本组练习')+' · '+s.ids.length+' 条','resume',s.kind==='review'?'继续复习':'继续学习',lesson[0].g.includes('餐饮'))}</div>
-  <section class="nextbox"><h2>练习进度</h2>${stepper(s)}<div class="location">${icon('write')}<div><small>${s.result?'上次已作答':'上次练到'}</small><p>${esc(byId.get(j.id).z)}</p></div></div></section></div>`
+  const {j}=stepAt(s);
+  const label=s.kind==='review'?'继续复习':'继续学习';
+  actions=`<div class="row action-heading"><h2>${j.extra?'错题巩固':'上次练习'}</h2>${btn('leave','结束这组','quiet muted')}</div>
+   ${stepper(s)}${btn('resume',label+icon('arrow'),'primary launch')}`
+ }else if(due.length){
+  actions=`<div class="row action-heading"><h2>${due.length} 条待复习</h2>${btn('review','复习安排'+icon('next',16),'quiet')}</div>
+  ${btn('due',`开始复习 · ${Math.min(10,due.length)} 条`+icon('arrow'),'primary launch')}
+  ${list.length?btn('start',`先学新语块 · ${list.length} 条`,'quiet wide'):''}`
+ }else{
+  actions=`<div class="row level-stat">${btn('plan',esc(db.topic||'全部场景')+icon('down',16),'scene-button','aria-label="选择学习场景"')}<span>已学 ${fmt(studied)} / ${fmt(all.length)}</span></div><progress aria-label="本级已学" value="${studied}" max="${all.length}"></progress>
+  ${btn(list.length?'start':'plan',(list.length?`开始学习 · ${list.length} 条`:'选择其他难度')+icon('arrow'),'primary launch')}`
  }
- if(due.length)return h+`<div class="studygrid"><div>${cover(`复习 ${Math.min(10,due.length)} 条`,'到期 '+due.length+' 条 · 独立默写','due','开始复习')}</div><section class="nextbox"><h2>复习之后</h2>${list.length?btn('start',`<span><strong>${esc(subject(list))}</strong><small>${tracks[db.level]} · 新学 ${list.length} 条</small></span>${icon('next')}`,'linkrow'):'<p>本级全部学完了</p>'}${btn('review','查看复习安排'+icon('next',17),'quiet')}</section></div>`;
- const hero=cover(subject(list),list.length?`${list[0].g.split(' · ')[0]} · 新学 ${list.length} 条`:`已学 ${fmt(all)} 条`,list.length?'start':'plan',list.length?'开始学习':'选择其他难度',!!list[0]?.g.includes('餐饮'));
- return h+`<div class="studygrid"><div>${hero}
- <div class="pcstat"><div class="row"><span>${tracks[db.level]}</span><span>已学 ${fmt(all-remainingCount)} / ${fmt(all)}</span></div><progress aria-label="本级已学" value="${all-remainingCount}" max="${all}"></progress></div></div>
- ${list.length?previewList(list):`<section class="nextbox"><h2>接下来</h2>${btn('review','查看复习安排'+icon('next'),'quiet')}</section>`}</div>`
+ return `<div class="row intro"><h1>今日英语</h1>${btn('shuffle',icon('shuffle',19)+'换一条','quiet')}</div>
+ <div class="today-layout">
+ <article class="daily-card" aria-live="polite" aria-atomic="true" id="daily">${dailyCard(daily)}</article>
+ <section class="study-actions" aria-label="学习安排">${actions}</section>
+ </div>`
 }
 function plan(){
- const available=remaining(draft.level);
- const areas=[...new Set(available.map(o=>o.g.split(' · ')[0]))].sort((a,b)=>a.localeCompare(b,'zh-CN'));
- const opts=available.filter(o=>!draft.area||o.g.startsWith(draft.area+' · ')).map(o=>[o.g,`${draft.area?o.g.split(' · ')[1]:o.g}（${o.list.length}）`]).sort((a,b)=>a[1].localeCompare(b[1],'zh-CN'));
+ const options=scenesFor(draft.level,true);
+ if(!options.some(([g])=>g===draft.scene))draft.scene='';
  const sample=batch(draft.level,draft.n,draft.scene);
- pop('选择学习内容',`<div class="formstack">
+ pop('学习安排',`<div class="formstack">
  <section><h3>难度</h3>${prefs('level',[0,1,2],tracks,draft.level,'难度')}</section>
- <section><h3>主题</h3><div class="topic-select">${choicesSelect('area',[['','全部类别'],...areas.map(a=>[a,a])],draft.area,'类别')}${choicesSelect('subject',draft.area?opts:[['','自动推荐'],...opts],draft.scene,'学习主题')}</div></section>
+ <section><h3>场景</h3>${choicesSelect('subject',options,draft.scene,'学习场景')}</section>
  <section><h3>每组条数</h3>${prefs('size',[3,5,10],['3 条','5 条','10 条'],draft.n,'每组条数')}</section>
- ${btn('applyPlan',sample.length?`查看本组 · ${sample.length} 条`:'本级已学完','wide primary',disabled(!sample.length))}</div>`)
+ ${btn('applyPlan',sample.length?`确认选择 · ${sample.length} 条`:'本级已学完','wide primary',disabled(!sample.length))}</div>`)
 }
 function review(){
  const ids=pending(),cards=Object.values(db.cards),resume=db.run?.kind==='review';
@@ -296,7 +311,7 @@ function review(){
  <section class="nextbox"><h2>专项练习</h2>${folders.map(([k,t,ic,n])=>btn('folder',`<span class="group">${icon(ic)}${t}</span><span class="group">${n} ${icon('next',17)}</span>`,'linkrow',`data-val="${k}" ${disabled(!n)}`)).join('')}</section></div>`
 }
 function filters(){
- let subset=rows.filter(r=>(lib.level<0||r.a===tracks[lib.level])&&(!lib.scene||lib.scene===r.g));
+ let subset=rows.filter(r=>(lib.level<0||r.a===tracks[lib.level])&&(!lib.scene||r.g===lib.scene));
  const terms=lib.term.trim().toLowerCase().replace(/[‘’]/g,"'").split(/\s+/);
  const chosen=subset.filter(r=>lib.filter==='all'||lib.filter==='stars'&&db.stars.includes(r.id)||lib.filter==='learned'&&db.cards[r.id]||lib.filter==='new'&&!db.cards[r.id]||lib.filter==='weak'&&db.cards[r.id]?.level===0||lib.filter==='notes'&&db.notes[r.id]);
  return chosen.filter(r=>{
@@ -309,10 +324,9 @@ function choicesSelect(key,options,cur,label){
 }
 const filterTags=[['all','全部'],['stars','收藏'],['weak','待巩固'],['learned','已学'],['new','未学'],['notes','造句']];
 function filterPanel(){
- const scenes=[...new Set(rows.filter(r=>libDraft.level<0||r.a===tracks[libDraft.level]).map(r=>r.g))].sort((a,b)=>a.localeCompare(b,'zh-CN'));
  pop('筛选语块',`<div class="formstack">
  <section><h3>难度</h3>${choicesSelect('levels',[[-1,'全部难度'],...tracks.map((t,i)=>[i,t])],libDraft.level,'难度')}</section>
- <section><h3>场景</h3>${choicesSelect('scenes',[['','全部场景'],...scenes.map(s=>[s,s])],libDraft.scene,'场景')}</section>
+ <section><h3>场景</h3>${choicesSelect('scenes',scenesFor(libDraft.level),libDraft.scene,'场景')}</section>
  <section><h3>学习状态</h3>${choicesSelect('filters',filterTags,libDraft.filter,'学习状态')}</section>
  <div class="row">${btn('resetFilters','重置','quiet')}${btn('applyFilters','查看结果','primary')}</div></div>`)
 }
@@ -321,7 +335,7 @@ function library(){
  return `<div class="row intro"><h1>语块库</h1>${btn('filter',icon('filter',18)+(narrowed?'已筛选':'筛选'),'quiet')}</div>
  <label class="finder">${icon('search',20)}<input type="search" placeholder="搜语块、华文或例句" aria-label="搜索语块" id="term" value="${esc(lib.term)}"></label>
  <div class="tabs">${filterTags.map(([k,t])=>btn('tag',t,'',`data-val="${k}" ${pressed(k===lib.filter)}`)).join('')}</div>
- ${narrowed?btn('undoFilter',esc([tracks[lib.level],lib.scene].filter(Boolean).join(' • '))+icon('close',16),'tag'):''}
+ ${narrowed?btn('undoFilter',esc([tracks[lib.level],lib.scene].filter(Boolean).join(' · '))+icon('close',16),'tag'):''}
  <div id="found">${results()}</div>`
 }
 function results(){
@@ -349,7 +363,7 @@ function launch(list,kind='learn'){
   afterConfirm=()=>{db.run=null;launch(list,kind)};
   return confirmEnd('结束并开始新组')
  }
- db.run=S.create(list.map(r=>r.id),kind);if(kind==='learn'){preferred='';delete db.topic}
+ db.run=S.create(list.map(r=>r.id),kind);
  save();goto('session')
 }
 function confirmEnd(label){
@@ -366,7 +380,7 @@ function initQuestion(){
 }
 function session(){
  const s=db.run,{j,steps}=stepAt(s),r=byId.get(j.id),q=initQuestion();
- const title=j.extra?'错题巩固':s.kind==='review'?'到期复习':s.kind==='custom'?'自主练习':subject(s.ids.map(id=>byId.get(id)));
+ const title=j.extra?'错题巩固':s.kind==='review'?'到期复习':s.kind==='custom'?'自主练习':s.ids.every(id=>byId.get(id).g===r.g)?esc(r.g):'新学 '+s.ids.length+' 条';
  return `<div class="lesson-head"><div class="row">
  ${btn('home',icon('pause',18)+'暂停','exit')}<strong>${esc(title)}</strong>${starred(r)}</div>
  ${stepper(s)}</div><section class="paper">${s.result?feedback(s,j,r):question(j,r,q)}</section>`
@@ -487,7 +501,7 @@ function backup(){
 }
 function exportList(){
  const subset=filters();
- const table=[['编号','难度','场景','英语语块','华文','例句','翻译','用法','我的造句'],...subset.map(r=>[r.id,r.a,r.g,r.c,r.z,r.e,r.t,r.u,db.notes[r.id]||''])];
+ const table=[['难度','场景','英语语块','华文','例句','翻译','用法','我的造句'],...subset.map(r=>[r.a,r.g,r.c,r.z,r.e,r.t,r.u,db.notes[r.id]||''])];
  const csv=table.map(row=>row.map(s=>'"'+(/^\s*[=+\-@]/.test(s)?"'":'')+s.replaceAll('"','""')+'"').join(',')).join('\r\n');
  download('English-Chunks-'+subset.length+'.csv','\ufeff'+csv,'text/csv;charset=utf-8')
 }
@@ -533,16 +547,16 @@ function learnDue(){
 }
 function click(b){
  const a=b.dataset.act,v=b.dataset.val,i=Number(b.dataset.idx),q=db.run?.question;
- if(a!=='speak'&&a!=='hear'&&a!=='star'&&a!=='playall')stop();
+ if(a!=='speak'&&a!=='hear'&&a!=='star')stop();
  switch(a){
   case 'home':case 'review':case 'library':return goto(a);
   case 'learned':Object.assign(lib,{term:'',level:-1,scene:'',filter:'learned',pg:0});return goto('library');
   case 'close':return shut();
   case 'settings':return settings();
-  case 'plan':draft={level:db.level,n:db.n,scene:preferred,area:preferred.split(' · ')[0]};return plan();
-  case 'applyPlan':db.level=draft.level;db.n=draft.n;preferred=draft.scene;db.topic=preferred;save();shut();return goto('home');
+  case 'plan':draft={level:db.level,n:db.n,scene:db.topic||''};return plan();
+  case 'applyPlan':db.level=draft.level;db.n=draft.n;if(draft.scene)db.topic=draft.scene;else delete db.topic;save();shut();return goto('home');
   case 'size':draft.n=Number(v);return plan();
-  case 'playall':return playlist?stop():playall();
+  case 'shuffle':$('daily').innerHTML=dailyCard(todayChunk(true));fitDaily();lastDay=localDay();return;
   case 'tag':lib.filter=v;lib.pg=0;return draw();
   case 'filter':libDraft={...lib};return filterPanel();
   case 'resetFilters':libDraft={...lib,level:-1,scene:'',filter:'all'};return filterPanel();
@@ -551,13 +565,13 @@ function click(b){
   case 'folder':Object.assign(lib,{level:-1,scene:'',term:'',pg:0,filter:v});return goto('library');
   case 'export':return backup();
   case 'import':return $('restore').click();
-  case 'replace':db=imported;imported=null;preferred=typeof db.topic==='string'&&groups[db.level].has(db.topic)?db.topic:'';summary=null;shut();save();goto('home');return say('已导入学习进度');
+  case 'replace':db=imported;imported=null;summary=null;shut();save();goto('home');return say('已导入学习进度');
   case 'star':return toggleStar(b);
   case 'speak':{
    const r=byId.get(b.dataset.id);
    return speak(b,b.dataset.kind==='sentence'?r.e:r.c,b.dataset.kind==='slow')
   }
-  case 'level':draft.level=Number(v);draft.scene='';draft.area='';return plan();
+  case 'level':draft.level=Number(v);return plan();
   case 'number':db.n=Number(v);save();draw();if($('modal').open)settings();return;
   case 'mode':
    if(v==='audio'&&!V.available()){
@@ -609,11 +623,6 @@ document.addEventListener('click',e=>{
 document.addEventListener('change',e=>{
  const {id,value}=e.target;
  if(id==='pages')return setPage(Number(value));
- if(id==='area'){
-  draft.area=value;
-  draft.scene=value?remaining(draft.level).find(o=>o.g.startsWith(value+' · '))?.g||'':'';
-  return plan()
- }
  if(id==='subject'){draft.scene=value;return plan()}
  if(id==='levels'){libDraft.level=Number(value);libDraft.scene='';return filterPanel()}
  if(id==='scenes')libDraft.scene=value;
@@ -645,7 +654,7 @@ document.addEventListener('keydown',e=>{
 });
 function tick(){
  if(view==='session'||view==='summary'||document.hidden||$('modal').open)return;
- if(!playlist&&pending().length!==lastDue){
+ if(pending().length!==lastDue||(view==='home'&&lastDay!==localDay())){
   if(view==='library')header();
   else draw()
  }
